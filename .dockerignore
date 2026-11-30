@@ -1,0 +1,8 @@
+.git
+__pycache__/
+output/
+client_secret.json
+token.json
+state.json
+.env
+*.md
