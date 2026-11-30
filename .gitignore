@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+venv/
+.venv/
+output/
+shorts/
+client_secret.json
+token.json
+state.json
+.env
+*.bak
