@@ -170,18 +170,26 @@ def build_graph(mode, prof):
     return chain + "[v]", "[v]"
 
 
+def yt_base():
+    return {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "js_runtimes": {"deno": {}},
+        "remote_components": ["ejs:github"],
+        **cookie_opts(),
+    }
+
+
 def make_short(url, start, end, out_path, mode, prof):
     with tempfile.TemporaryDirectory() as tmp:
         opts = {
+            **yt_base(),
             "format": "bv*[height<=720]+ba/b[height<=720]",
             "download_ranges": download_range_func(None, [(start, end)]),
             "force_keyframes_at_cuts": True,
             "outtmpl": os.path.join(tmp, "clip.%(ext)s"),
             "merge_output_format": "mp4",
-            "quiet": True,
-            "no_warnings": True,
-            "noplaylist": True,
-            **cookie_opts(),
         }
         with YoutubeDL(opts) as ydl:
             ydl.download([url])
@@ -198,7 +206,6 @@ def make_short(url, start, end, out_path, mode, prof):
             check=True,
             cwd=tmp,
         )
-
 
 def run_job(jid, url, count, length, mode, platform):
     job = JOBS[jid]
