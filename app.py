@@ -20,13 +20,34 @@ import threading
 import uuid
 from contextlib import contextmanager
 
-from flask import Flask, Response, jsonify, request, send_from_directory
+from flask import Flask, Response, jsonify, redirect, request, send_from_directory
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import download_range_func
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(BASE, "output")
 os.makedirs(OUT, exist_ok=True)
+
+# ---- Optional cloud storage (Backblaze B2 / Cloudflare R2 / any S3-compatible) ----
+# S3_BUCKET set ho to shorts bucket mein save hoti hain aur server se delete ho jati hain.
+S3_BUCKET = os.environ.get("S3_BUCKET")
+_s3 = None
+
+
+def s3():
+    global _s3
+    if _s3 is None:
+        import boto3
+        from botocore.config import Config
+        _s3 = boto3.client(
+            "s3",
+            endpoint_url=os.environ["S3_ENDPOINT"],
+            aws_access_key_id=os.environ["S3_KEY_ID"],
+            aws_secret_access_key=os.environ["S3_SECRET"],
+            region_name=os.environ.get("S3_REGION", "auto"),
+            config=Config(signature_version="s3v4"),
+        )
+    return _s3
 
 # When packaged with PyInstaller, keep ffmpeg.exe and deno.exe in the
 # application\'s bin folder so yt-dlp and subprocess can find them.
@@ -53,7 +74,15 @@ def guard():
 def cookie_opts():
     """Optional: set YT_COOKIES=/path/cookies.txt if YouTube blocks your server IP."""
     p = os.environ.get("YT_COOKIES")
-    return {"cookiefile": p} if p and os.path.exists(p) else {}
+    if not (p and os.path.exists(p)):
+        return {}
+    # Render ki Secret Files read-only hoti hain, yt-dlp cookies wapas save karta hai,
+    # is liye pehle writable copy bana lete hain.
+    import shutil, tempfile
+    dst = os.path.join(tempfile.gettempdir(), "yt_cookies.txt")
+    if not os.path.exists(dst):
+        shutil.copy(p, dst)
+    return {"cookiefile": dst}
 JOBS = {}
 RUN_SLOT = threading.Semaphore(1)  # one job at a time = low load
 
@@ -200,9 +229,19 @@ def run_job(jid, url, count, length, mode, platform):
                     raise RuntimeError("Cancelled")
                 job["msg"] = f"Making short {i}/{len(clips)} ({int(s)}s - {int(e)}s)"
                 name = f"short_{i}.mp4"
-                make_short(url, s, e, os.path.join(folder, name), mode, prof)
+                path = os.path.join(folder, name)
+                make_short(url, s, e, path, mode, prof)
+                if S3_BUCKET:
+                    job["msg"] = f"Saving short {i}/{len(clips)} to cloud..."
+                    s3().upload_file(path, S3_BUCKET, f"{jid}/{name}", ExtraArgs={"ContentType": "video/mp4"})
+                    os.remove(path)
                 job["files"].append(f"{jid}/{name}")
                 job["done"] = i
+        if S3_BUCKET:
+            try:
+                os.rmdir(folder)
+            except OSError:
+                pass
         job["state"] = "done"
         job["msg"] = "Done! Your shorts are ready."
     except Exception as ex:  # noqa: BLE001
@@ -246,6 +285,11 @@ def cancel(jid):
 
 @app.get("/files/<path:p>")
 def files(p):
+    if S3_BUCKET:
+        params = {"Bucket": S3_BUCKET, "Key": p}
+        if request.args.get("dl"):
+            params["ResponseContentDisposition"] = 'attachment; filename="%s"' % p.replace("/", "_")
+        return redirect(s3().generate_presigned_url("get_object", Params=params, ExpiresIn=3600))
     return send_from_directory(OUT, p)
 
 
@@ -453,7 +497,7 @@ async function poll(id){
   for(;filled<s.files.length&&cards[filled];filled++){
     const f=s.files[filled],c=cards[filled];c.querySelector(".sk").remove();
     const v=document.createElement("video");v.src="/files/"+f;v.controls=true;v.preload="metadata";v.style.aspectRatio=runAr;
-    const a=document.createElement("a");a.href="/files/"+f;a.download="";a.textContent="Download";a.className="dl";
+    const a=document.createElement("a");a.href="/files/"+f+"?dl=1";a.download="";a.textContent="Download";a.className="dl";
     c.append(v,a);
   }
   if(s.state==="done"||s.state==="error")finish();
