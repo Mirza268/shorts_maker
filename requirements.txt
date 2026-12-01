@@ -1,4 +1,4 @@
 flask
-yt-dlp
+yt-dlp[default]
 gunicorn
 boto3
