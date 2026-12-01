@@ -215,7 +215,7 @@ def run_job(jid, url, count, length, mode, platform):
         with slot(job):
             job["state"] = "running"
             job["msg"] = "Fetching video info..."
-            with YoutubeDL({"quiet": True, "skip_download": True, "noplaylist": True, **cookie_opts()}) as ydl:
+            with YoutubeDL({**yt_base(), "skip_download": True}) as ydl:
                 info = ydl.extract_info(url, download=False)
             duration = info["duration"]
             length = min(length, int(duration), prof["max_len"])
