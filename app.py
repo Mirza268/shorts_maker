@@ -18,6 +18,7 @@ import subprocess
 import tempfile
 import threading
 import uuid
+import yt_dlp; print("yt-dlp version:", yt_dlp.version.__version__, flush=True)
 from contextlib import contextmanager
 
 from flask import Flask, Response, jsonify, redirect, request, send_from_directory
