@@ -186,7 +186,7 @@ def make_short(url, start, end, out_path, mode, prof):
     with tempfile.TemporaryDirectory() as tmp:
         opts = {
             **yt_base(),
-            "format": "bv*[height<=720]+ba/b[height<=720]",
+            "format": "bv*[height<=480]+ba/b[height<=480]",
             "download_ranges": download_range_func(None, [(start, end)]),
             "force_keyframes_at_cuts": True,
             "outtmpl": os.path.join(tmp, "clip.%(ext)s"),
