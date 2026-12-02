@@ -201,6 +201,7 @@ def make_short(url, start, end, out_path, mode, prof):
                 "ffmpeg", "-y", "-loglevel", "error", "-i", "clip.mp4",
                 "-filter_complex", graph, "-map", label, "-map", "0:a?",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "24",
+                "-threads", "1",
                 "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
                 "-movflags", "+faststart", out_path,
             ],
