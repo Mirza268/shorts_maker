@@ -75,11 +75,13 @@ def guard():
 def cookie_opts():
     """Optional: set YT_COOKIES=/path/cookies.txt if YouTube blocks your server IP."""
     p = os.environ.get("YT_COOKIES")
-    if not (p and os.path.exists(p)):
+    if not p:
         return {}
-    # Render ki Secret Files read-only hoti hain, yt-dlp cookies wapas save karta hai,
-    # is liye pehle writable copy bana lete hain.
-    import shutil, tempfile
+    if not os.path.exists(p):
+        print("WARNING: YT_COOKIES is set but file not found:", p, flush=True)
+        return {}
+    # Render ki Secret Files read-only hoti hain, is liye writable copy banate hain.
+    import shutil
     dst = os.path.join(tempfile.gettempdir(), "yt_cookies.txt")
     if not os.path.exists(dst):
         shutil.copy(p, dst)
@@ -209,6 +211,16 @@ def make_short(url, start, end, out_path, mode, prof):
             cwd=tmp,
         )
 
+def friendly_error(ex):
+    m = str(ex)
+    if "Sign in to confirm" in m:
+        return "YouTube blocked the server (bot check). The cookies have expired, please upload a fresh cookies.txt."
+    if "not made this video available in your country" in m:
+        return "Yeh video server ke region (US) mein available nahi hai. Koi aur video try karein."
+    if "Private video" in m or "Video unavailable" in m:
+        return "Video private ya unavailable hai."
+    return "Error: " + m[:300]
+
 def run_job(jid, url, count, length, mode, platform):
     job = JOBS[jid]
     prof = PROFILES[platform]
@@ -255,7 +267,7 @@ def run_job(jid, url, count, length, mode, platform):
         job["msg"] = "Done! Your shorts are ready."
     except Exception as ex:  # noqa: BLE001
         job["state"] = "error"
-        job["msg"] = "Cancelled." if job.get("cancel") else f"Error: {str(ex)[:300]}"
+        job["msg"] = "Cancelled." if job.get("cancel") else friendly_error(ex)
 
 
 # ---------------------------------------------------------------- routes
