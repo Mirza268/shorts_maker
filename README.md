@@ -2,8 +2,7 @@
 
 Turn a YouTube link into ready-to-post vertical shorts. Shorts Maker finds the most-watched moments of a video using YouTube's replay heatmap, cuts them, reframes them to 9:16 (or 4:5) and delivers the clips in a clean web interface.
 
-<!-- Add a screenshot or demo GIF here -->
-<!-- ![Shorts Maker demo](docs/demo.gif) -->
+![Shorts Maker UI preview](preview.jpg)
 
 ## Features
 
