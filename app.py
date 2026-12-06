@@ -15,9 +15,11 @@ import hmac
 import math
 import os
 import subprocess
+from sys import platform
 import tempfile
 import threading
 import time
+from turtle import mode
 import uuid
 from contextlib import contextmanager
 
@@ -273,30 +275,32 @@ def run_job(jid, url, count, length, mode, platform):
 # ---------------------------------------------------------------- routes
 @app.post("/api/start")
 def start():
-    d = request.get_json(force=True)
-    url = (d.get("url") or "").strip()
-    if "youtube.com" not in url and "youtu.be" not in url:
-        return jsonify(error="Please enter a valid YouTube link"), 400
-    count = max(1, min(int(d.get("count", 3)), 20))
-    length = max(10, min(int(d.get("length", 30)), 180))
-    mode = "blur" if d.get("mode") == "blur" else "crop"
-    platform = d.get("platform") if d.get("platform") in PROFILES else "youtube"
-    if WORKER_MODE and time.time() - WORKER_SEEN["t"] > 30:
-        return jsonify(error="The video worker is offline right now. Please try again later."), 503
-    for j in JOBS.values():  # new job = stop older unfinished ones
-        if j["state"] in ("queued", "running"):
-            j["cancel"] = True
-    jid = uuid.uuid4().hex[:10]
-    JOBS[jid] = dict(id=jid, state="queued", msg="", done=0, total=0, files=[], title="")
-    if WORKER_MODE:
-        JOBS[jid]["msg"] = "Waiting for the worker..."
-        JOBS[jid]["req"] = dict(url=url, count=count, length=length, mode=mode, platform=platform)
-        QUEUE.append(jid)
-    else:
-        threading.Thread(
+        if os.environ.get("ALLOW_YT", "1") != "1":
+            return jsonify(error="YouTube links are disabled on this demo. Please upload a video."), 403
+        d = request.get_json(force=True)
+        url = (d.get("url") or "").strip()
+        if "youtube.com" not in url and "youtu.be" not in url:
+            return jsonify(error="Please enter a valid YouTube link"), 400
+        count = max(1, min(int(d.get("count", 3)), 20))
+        length = max(10, min(int(d.get("length", 30)), 180))
+        mode = "blur" if d.get("mode") == "blur" else "crop"
+        platform = d.get("platform") if d.get("platform") in PROFILES else "youtube"
+        if WORKER_MODE and time.time() - WORKER_SEEN["t"] > 30:
+            return jsonify(error="The video worker is offline right now. Please try again later."), 503
+        for j in JOBS.values():  # new job = stop older unfinished ones
+            if j["state"] in ("queued", "running"):
+                j["cancel"] = True
+        jid = uuid.uuid4().hex[:10]
+        JOBS[jid] = dict(id=jid, state="queued", msg="", done=0, total=0, files=[], title="")
+        if WORKER_MODE:
+            JOBS[jid]["msg"] = "Waiting for the worker..."
+            JOBS[jid]["req"] = dict(url=url, count=count, length=length, mode=mode, platform=platform)
+            QUEUE.append(jid)
+        else:
+            threading.Thread(
             target=run_job, args=(jid, url, count, length, mode, platform), daemon=True
         ).start()
-    return jsonify(id=jid)
+        return jsonify(id=jid)
 
 def worker_auth():
     t = request.headers.get("X-Worker-Token", "")
@@ -453,6 +457,10 @@ output{min-width:70px;text-align:center;padding:5px 12px;border-radius:99px;back
 @keyframes sh{to{background-position:-200% 0}}
 .dl{display:block;text-align:center;margin-top:10px;padding:11px;border-radius:13px;border:1px solid var(--bd);color:#fff;font-weight:700;text-decoration:none;transition:background .2s,border-color .2s}
 .dl:hover{background:var(--g);border-color:transparent}
+input[type=file]{width:100%;padding:10px;border-radius:16px;border:1.5px dashed rgba(255,255,255,.22);background:rgba(0,0,0,.35);color:var(--mut);font:inherit;font-size:14.5px;cursor:pointer;transition:border-color .2s,background .2s}
+input[type=file]:hover{border-color:#ff5c93;background:rgba(255,61,127,.07)}
+input[type=file]::file-selector-button{margin-right:14px;padding:11px 18px;border:0;border-radius:12px;background:var(--g);color:#fff;font:700 14px "Instrument Sans",system-ui,sans-serif;cursor:pointer;box-shadow:0 10px 22px -10px rgba(255,61,127,.7);transition:transform .15s}
+input[type=file]::file-selector-button:hover{transform:translateY(-1px)}
 @media(max-width:860px){.grid{grid-template-columns:1fr}.preview{position:static;order:-1}.phone{width:170px}.panel{padding:22px}.seg small{display:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style></head><body>
@@ -465,7 +473,9 @@ output{min-width:70px;text-align:center;padding:5px 12px;border-radius:99px;back
 <section class="panel">
   <label for="url">YouTube link</label>
   <div class="urlrow"><input type="text" id="url" placeholder="https://www.youtube.com/watch?v=..." autocomplete="off"><button class="ghost" id="paste" type="button">Paste</button></div>
-
+  <div class="field" id="upbox"><label for="file">Or upload a video <span class="help" id="uphelp"></span></label>
+  <input type="file" id="file" accept="video/*"></div>
+  <div id="notice" class="help" style="margin-top:12px"></div>
   <div class="field"><span class="lab" id="l1">Platform</span>
     <div class="seg" id="plat" style="--n:3" role="radiogroup" aria-labelledby="l1"><i class="thumb"></i>
       <button type="button" role="radio" aria-checked="true" data-v="youtube" class="on">YouTube Shorts<small>9:16</small></button>
@@ -505,6 +515,13 @@ const $=id=>document.getElementById(id);
 const P={youtube:{ar:"9/16",mv:21.9,max:180,size:"1080x1920"},reels:{ar:"9/16",mv:25,max:90,size:"1080x1920"},feed:{ar:"4/5",mv:11.1,max:60,size:"1080x1350"}};
 const RM=matchMedia("(prefers-reduced-motion:reduce)").matches;
 let plat="youtube",mode="blur",timer=null,runAr="9/16",cards=[],filled=0,curId=null;
+let CFG={allow_yt:true,worker_online:true,max_mb:200};
+fetch("/api/config").then(r=>r.json()).then(c=>{CFG=c;
+  $("uphelp").textContent="(max "+c.max_mb+" MB)";
+  const n=$("notice");
+  if(!c.allow_yt){document.querySelector("label[for=url]").hidden=true;document.querySelector(".urlrow").hidden=true;n.textContent="Upload a video to get started.";}
+  else if(!c.worker_online){n.textContent="YouTube link mode is offline right now. You can still upload a video.";}
+}).catch(()=>{});
 function place(g){const b=g.querySelector(".on"),t=g.querySelector(".thumb");t.style.width=b.offsetWidth+"px";t.style.transform="translateX("+b.offsetLeft+"px)";}
 function seg(id,cb){$(id).addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;
   $(id).querySelectorAll("button").forEach(x=>{x.classList.toggle("on",x===b);x.setAttribute("aria-checked",x===b)});cb(b.dataset.v);sync();});}
@@ -531,13 +548,23 @@ $("cancel").onclick=()=>{if(curId){fetch("/api/cancel/"+curId,{method:"POST"});s
 $("paste").onclick=async()=>{try{$("url").value=await navigator.clipboard.readText();}catch(e){$("url").focus();}};
 $("url").addEventListener("keydown",e=>{if(e.key==="Enter")$("go").click();});
 $("go").onclick=async()=>{
-  const url=$("url").value.trim();
-  if(!url){setSt("Enter a YouTube link first.",true);$("url").focus();return;}
+  const url=$("url").value.trim(),file=$("file").files[0];
+  if(!url&&!file){setSt("Enter a YouTube link or choose a video file.",true);return;}
+  if(file&&file.size>CFG.max_mb*1024*1024){setSt("File is too large. Max "+CFG.max_mb+" MB.",true);return;}
   $("res").innerHTML="";$("rh").hidden=true;cards=[];filled=0;$("pb").style.width="0";runAr=P[plat].ar;
   $("go").disabled=true;$("go").classList.add("busy");$("gol").textContent="Generating...";$("shell").classList.add("busy-ph");setSt("Starting...");
   try{
-    const r=await fetch("/api/start",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({url:url,count:+$("count").value,length:+$("len").value,mode:mode,platform:plat})});
+        let r;
+    if(file){
+      setSt("Uploading video...");
+      const fd=new FormData();
+      fd.append("file",file);fd.append("count",$("count").value);fd.append("length",$("len").value);
+      fd.append("mode",mode);fd.append("platform",plat);
+      r=await fetch("/api/upload",{method:"POST",body:fd});
+    }else{
+      r=await fetch("/api/start",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({url:url,count:+$("count").value,length:+$("len").value,mode:mode,platform:plat})});
+    }
     const d=await r.json();
     if(!r.ok){setSt(d.error||"Something went wrong.",true);finish();return;}
     curId=d.id;$("cancel").hidden=false;
@@ -564,6 +591,9 @@ async function poll(id){
 }
 </script></body></html>
 """
+
+import upload_mode
+upload_mode.register(app, globals())
 
 if __name__ == "__main__":
     app.run(host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", 5000)), threaded=True)
