@@ -11,7 +11,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py .
+COPY app.py upload_mode.py ./
 ENV HOST=0.0.0.0 PYTHONUNBUFFERED=1
 EXPOSE 10000
 
