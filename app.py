@@ -15,9 +15,11 @@ import hmac
 import math
 import os
 import subprocess
+from sys import platform
 import tempfile
 import threading
 import time
+from turtle import mode
 import uuid
 from contextlib import contextmanager
 
@@ -267,7 +269,7 @@ def run_job(jid, url, count, length, mode, platform):
         job["msg"] = "Done! Your shorts are ready."
     except Exception as ex:  # noqa: BLE001
         job["state"] = "error"
-        job["msg"] = "Cancelled." if job.get("cancel") else friendly_error(ex)
+        job["msg"] = "Cancelled." if job.get("cancel") else f"Error: {str(ex)[:300]}"
 
 
 # ---------------------------------------------------------------- routes
@@ -459,6 +461,11 @@ input[type=file]{width:100%;padding:10px;border-radius:16px;border:1.5px dashed 
 input[type=file]:hover{border-color:#ff5c93;background:rgba(255,61,127,.07)}
 input[type=file]::file-selector-button{margin-right:14px;padding:11px 18px;border:0;border-radius:12px;background:var(--g);color:#fff;font:700 14px "Instrument Sans",system-ui,sans-serif;cursor:pointer;box-shadow:0 10px 22px -10px rgba(255,61,127,.7);transition:transform .15s}
 input[type=file]::file-selector-button:hover{transform:translateY(-1px)}
+.badge{display:inline-flex;align-items:center;gap:7px;margin-left:10px;padding:3px 11px;border-radius:99px;border:1px solid var(--bd);background:rgba(255,255,255,.06);font-size:12.5px;font-weight:600;color:var(--mut);vertical-align:middle}
+.badge::before{content:"";width:8px;height:8px;border-radius:50%;background:#6c668a}
+.badge.on{color:var(--ok)}.badge.on::before{background:var(--ok);box-shadow:0 0 10px var(--ok)}
+.badge.off{color:#ff8fa3}.badge.off::before{background:#ff5c7a}
+input[type=text]:disabled,.ghost:disabled{opacity:.45;cursor:not-allowed}
 @media(max-width:860px){.grid{grid-template-columns:1fr}.preview{position:static;order:-1}.phone{width:170px}.panel{padding:22px}.seg small{display:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style></head><body>
@@ -469,7 +476,7 @@ input[type=file]::file-selector-button:hover{transform:translateY(-1px)}
 <p class="lead">Paste a YouTube link. We pick the most-watched moments and turn them into vertical clips.</p>
 <div class="grid">
 <section class="panel">
-  <label for="url">YouTube link</label>
+  <label for="url">YouTube link <span class="badge" id="wbadge">Checking...</span></label>
   <div class="urlrow"><input type="text" id="url" placeholder="https://www.youtube.com/watch?v=..." autocomplete="off"><button class="ghost" id="paste" type="button">Paste</button></div>
   <div class="field" id="upbox"><label for="file">Or upload a video <span class="help" id="uphelp"></span></label>
   <input type="file" id="file" accept="video/*"></div>
@@ -514,12 +521,18 @@ const P={youtube:{ar:"9/16",mv:21.9,max:180,size:"1080x1920"},reels:{ar:"9/16",m
 const RM=matchMedia("(prefers-reduced-motion:reduce)").matches;
 let plat="youtube",mode="blur",timer=null,runAr="9/16",cards=[],filled=0,curId=null;
 let CFG={allow_yt:true,worker_online:true,max_mb:200};
-fetch("/api/config").then(r=>r.json()).then(c=>{CFG=c;
+function applyCfg(c){CFG=c;
   $("uphelp").textContent="(max "+c.max_mb+" MB)";
-  const n=$("notice");
-  if(!c.allow_yt){document.querySelector("label[for=url]").hidden=true;document.querySelector(".urlrow").hidden=true;n.textContent="Upload a video to get started.";}
-  else if(!c.worker_online){n.textContent="YouTube link mode is offline right now. You can still upload a video.";}
-}).catch(()=>{});
+  const on=c.worker_online,hide=!c.allow_yt,b=$("wbadge");
+  document.querySelector("label[for=url]").hidden=hide;
+  document.querySelector(".urlrow").hidden=hide;
+  $("url").disabled=!on;$("paste").disabled=!on;
+  b.textContent=on?"Worker: online":"Worker: offline";
+  b.className="badge "+(on?"on":"off");
+  $("notice").textContent=hide?"Upload a video to get started.":(on?"":"YouTube link mode is offline. Upload a video instead, or message the author on LinkedIn to switch it on.");
+}
+function loadCfg(){fetch("/api/config").then(r=>r.json()).then(applyCfg).catch(()=>{});}
+loadCfg();setInterval(loadCfg,20000);
 function place(g){const b=g.querySelector(".on"),t=g.querySelector(".thumb");t.style.width=b.offsetWidth+"px";t.style.transform="translateX("+b.offsetLeft+"px)";}
 function seg(id,cb){$(id).addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;
   $(id).querySelectorAll("button").forEach(x=>{x.classList.toggle("on",x===b);x.setAttribute("aria-checked",x===b)});cb(b.dataset.v);sync();});}
