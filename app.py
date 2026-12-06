@@ -15,11 +15,9 @@ import hmac
 import math
 import os
 import subprocess
-from sys import platform
 import tempfile
 import threading
 import time
-from turtle import mode
 import uuid
 from contextlib import contextmanager
 
@@ -269,7 +267,7 @@ def run_job(jid, url, count, length, mode, platform):
         job["msg"] = "Done! Your shorts are ready."
     except Exception as ex:  # noqa: BLE001
         job["state"] = "error"
-        job["msg"] = "Cancelled." if job.get("cancel") else f"Error: {str(ex)[:300]}"
+        job["msg"] = "Cancelled." if job.get("cancel") else friendly_error(ex)
 
 
 # ---------------------------------------------------------------- routes
