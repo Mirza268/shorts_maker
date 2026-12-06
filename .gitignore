@@ -8,4 +8,5 @@ client_secret.json
 token.json
 state.json
 .env
+start_worker.bat
 *.bak
