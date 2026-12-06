@@ -15,11 +15,9 @@ import hmac
 import math
 import os
 import subprocess
-from sys import platform
 import tempfile
 import threading
 import time
-from turtle import mode
 import uuid
 from contextlib import contextmanager
 
