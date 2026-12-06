@@ -17,8 +17,8 @@ import os
 import subprocess
 import tempfile
 import threading
+import time
 import uuid
-import yt_dlp; print("yt-dlp version:", yt_dlp.version.__version__, flush=True)
 from contextlib import contextmanager
 
 from flask import Flask, Response, jsonify, redirect, request, send_from_directory
@@ -61,9 +61,15 @@ app = Flask(__name__)
 # Optional password for public hosting: set APP_PASSWORD (any username works)
 APP_PASSWORD = os.environ.get("APP_PASSWORD")
 
+WORKER_MODE = os.environ.get("WORKER_MODE") == "1"
+WORKER_TOKEN = os.environ.get("WORKER_TOKEN", "")
+QUEUE = []                 # jobs jo worker ka intezaar kar rahi hain
+WORKER_SEEN = {"t": 0}     # worker ne aakhri baar kab poocha
 
 @app.before_request
 def guard():
+    if request.path.startswith("/worker/"):
+        return None
     if not APP_PASSWORD:
         return None
     a = request.authorization
@@ -75,17 +81,7 @@ def guard():
 def cookie_opts():
     """Optional: set YT_COOKIES=/path/cookies.txt if YouTube blocks your server IP."""
     p = os.environ.get("YT_COOKIES")
-    if not p:
-        return {}
-    if not os.path.exists(p):
-        print("WARNING: YT_COOKIES is set but file not found:", p, flush=True)
-        return {}
-    # Render ki Secret Files read-only hoti hain, is liye writable copy banate hain.
-    import shutil
-    dst = os.path.join(tempfile.gettempdir(), "yt_cookies.txt")
-    if not os.path.exists(dst):
-        shutil.copy(p, dst)
-    return {"cookiefile": dst}
+    return {"cookiefile": p} if p and os.path.exists(p) else {}
 JOBS = {}
 RUN_SLOT = threading.Semaphore(1)  # one job at a time = low load
 
@@ -172,6 +168,9 @@ def build_graph(mode, prof):
         )
     return chain + "[v]", "[v]"
 
+def cookie_opts():
+    return {}
+
 
 def yt_base():
     return {
@@ -183,16 +182,18 @@ def yt_base():
         **cookie_opts(),
     }
 
-
 def make_short(url, start, end, out_path, mode, prof):
     with tempfile.TemporaryDirectory() as tmp:
         opts = {
-            **yt_base(),
-            "format": "bv*[height<=480]+ba/b[height<=480]",
+            "format": "bv*[height<=720]+ba/b[height<=720]",
             "download_ranges": download_range_func(None, [(start, end)]),
             "force_keyframes_at_cuts": True,
             "outtmpl": os.path.join(tmp, "clip.%(ext)s"),
             "merge_output_format": "mp4",
+            "quiet": True,
+            "no_warnings": True,
+            "noplaylist": True,
+            **cookie_opts(),
         }
         with YoutubeDL(opts) as ydl:
             ydl.download([url])
@@ -203,7 +204,6 @@ def make_short(url, start, end, out_path, mode, prof):
                 "ffmpeg", "-y", "-loglevel", "error", "-i", "clip.mp4",
                 "-filter_complex", graph, "-map", label, "-map", "0:a?",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "24",
-                "-threads", "1",
                 "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
                 "-movflags", "+faststart", out_path,
             ],
@@ -214,11 +214,11 @@ def make_short(url, start, end, out_path, mode, prof):
 def friendly_error(ex):
     m = str(ex)
     if "Sign in to confirm" in m:
-        return "YouTube blocked the server (bot check). The cookies have expired, please upload a fresh cookies.txt."
+        return "YouTube blocked this request (bot check). Please try again later."
     if "not made this video available in your country" in m:
-        return "Yeh video server ke region (US) mein available nahi hai. Koi aur video try karein."
+        return "This video isn't available in this region. Please try a different video."
     if "Private video" in m or "Video unavailable" in m:
-        return "Video private ya unavailable hai."
+        return "This video is private or unavailable."
     return "Error: " + m[:300]
 
 def run_job(jid, url, count, length, mode, platform):
@@ -229,7 +229,7 @@ def run_job(jid, url, count, length, mode, platform):
         with slot(job):
             job["state"] = "running"
             job["msg"] = "Fetching video info..."
-            with YoutubeDL({**yt_base(), "skip_download": True}) as ydl:
+            with YoutubeDL({"quiet": True, "skip_download": True, "noplaylist": True, **cookie_opts()}) as ydl:
                 info = ydl.extract_info(url, download=False)
             duration = info["duration"]
             length = min(length, int(duration), prof["max_len"])
@@ -267,7 +267,7 @@ def run_job(jid, url, count, length, mode, platform):
         job["msg"] = "Done! Your shorts are ready."
     except Exception as ex:  # noqa: BLE001
         job["state"] = "error"
-        job["msg"] = "Cancelled." if job.get("cancel") else friendly_error(ex)
+        job["msg"] = "Cancelled." if job.get("cancel") else f"Error: {str(ex)[:300]}"
 
 
 # ---------------------------------------------------------------- routes
@@ -281,16 +281,55 @@ def start():
     length = max(10, min(int(d.get("length", 30)), 180))
     mode = "blur" if d.get("mode") == "blur" else "crop"
     platform = d.get("platform") if d.get("platform") in PROFILES else "youtube"
+    if WORKER_MODE and time.time() - WORKER_SEEN["t"] > 30:
+        return jsonify(error="The video worker is offline right now. Please try again later."), 503
     for j in JOBS.values():  # new job = stop older unfinished ones
         if j["state"] in ("queued", "running"):
             j["cancel"] = True
     jid = uuid.uuid4().hex[:10]
     JOBS[jid] = dict(id=jid, state="queued", msg="", done=0, total=0, files=[], title="")
-    threading.Thread(
-        target=run_job, args=(jid, url, count, length, mode, platform), daemon=True
-    ).start()
+    if WORKER_MODE:
+        JOBS[jid]["msg"] = "Waiting for the worker..."
+        JOBS[jid]["req"] = dict(url=url, count=count, length=length, mode=mode, platform=platform)
+        QUEUE.append(jid)
+    else:
+        threading.Thread(
+            target=run_job, args=(jid, url, count, length, mode, platform), daemon=True
+        ).start()
     return jsonify(id=jid)
 
+def worker_auth():
+    t = request.headers.get("X-Worker-Token", "")
+    return bool(WORKER_TOKEN) and hmac.compare_digest(t, WORKER_TOKEN)
+
+
+@app.get("/worker/next")
+def worker_next():
+    if not worker_auth():
+        return "", 403
+    WORKER_SEEN["t"] = time.time()
+    while QUEUE:
+        jid = QUEUE.pop(0)
+        job = JOBS.get(jid)
+        if job and not job.get("cancel"):
+            job["state"] = "running"
+            job["msg"] = "Starting..."
+            return jsonify(id=jid, job=job["req"])
+    return jsonify(job=None)
+
+
+@app.post("/worker/update/<jid>")
+def worker_update(jid):
+    if not worker_auth():
+        return "", 403
+    job = JOBS.get(jid)
+    if not job:
+        return jsonify(cancel=True)
+    d = request.get_json(force=True)
+    for k in ("state", "msg", "done", "total", "files", "title", "heatmap"):
+        if k in d:
+            job[k] = d[k]
+    return jsonify(cancel=bool(job.get("cancel")))
 
 @app.get("/api/status/<jid>")
 def status(jid):
