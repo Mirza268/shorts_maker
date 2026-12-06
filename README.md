@@ -144,7 +144,7 @@ Only process videos you own or have permission to use. Downloading or republishi
 
 ## License
 
-Add a license of your choice (for example MIT) in a `LICENSE` file.
+This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
 
 ## Author
 
