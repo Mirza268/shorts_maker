@@ -15,6 +15,7 @@ import hmac
 import math
 import os
 import subprocess
+from sys import platform
 import tempfile
 import threading
 import time
@@ -147,10 +148,35 @@ def pick_fallback(duration, count, length):
     step = usable / (count - 1) if count > 1 else 0
     return [(begin + i * step, begin + i * step + length) for i in range(count)]
 
+OUT_SCALE = float(os.environ.get("OUT_SCALE", "0.667"))
+
+def enc_args():
+    enc = os.environ.get("ENCODER", "libx264")
+
+    if enc == "h264_nvenc":
+        return [
+            "-c:v", "h264_nvenc",
+            "-preset", "p3",
+            "-cq", os.environ.get("CRF", "28")
+        ]
+
+    if enc == "h264_qsv":
+        return [
+            "-c:v", "h264_qsv",
+            "-global_quality", os.environ.get("CRF", "28")
+        ]
+
+    return [
+        "-c:v", "libx264",
+        "-preset", os.environ.get("X264_PRESET", "veryfast"),
+        "-crf", os.environ.get("CRF", "28"),
+        "-threads", os.environ.get("FFMPEG_THREADS", "0")
+    ]
 
 # ---------------------------------------------------------------- render
 def build_graph(mode, prof):
-    W, H = prof["w"], prof["h"]
+    W = int(prof["w"] * OUT_SCALE) // 2 * 2
+    H = int(prof["h"] * OUT_SCALE) // 2 * 2
     if mode == "blur":
         bw, bh = W // 4, (H // 4) // 2 * 2
         # blur a small frame (cheap), then upscale; real video in the center
@@ -168,10 +194,6 @@ def build_graph(mode, prof):
         )
     return chain + "[v]", "[v]"
 
-def cookie_opts():
-    return {}
-
-
 def yt_base():
     return {
         "quiet": True,
@@ -185,26 +207,29 @@ def yt_base():
 def make_short(url, start, end, out_path, mode, prof):
     with tempfile.TemporaryDirectory() as tmp:
         opts = {
+            **yt_base(),
             "format": "bv*[height<=720]+ba/b[height<=720]",
             "download_ranges": download_range_func(None, [(start, end)]),
-            "force_keyframes_at_cuts": True,
+            "force_keyframes_at_cuts": False,
+            "concurrent_fragment_downloads": 4,
             "outtmpl": os.path.join(tmp, "clip.%(ext)s"),
             "merge_output_format": "mp4",
-            "quiet": True,
-            "no_warnings": True,
-            "noplaylist": True,
-            **cookie_opts(),
         }
         with YoutubeDL(opts) as ydl:
             ydl.download([url])
 
         graph, label = build_graph(mode, prof)
+        pix_fmt = (
+            "nv12"
+            if os.environ.get("ENCODER") == "h264_qsv"
+            else "yuv420p"
+)
         subprocess.run(
             [
                 "ffmpeg", "-y", "-loglevel", "error", "-i", "clip.mp4",
                 "-filter_complex", graph, "-map", label, "-map", "0:a?",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "24",
-                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
+                *enc_args(),
+                "-pix_fmt", pix_fmt, "-c:a", "aac", "-b:a", "128k",
                 "-movflags", "+faststart", out_path,
             ],
             check=True,
@@ -229,7 +254,7 @@ def run_job(jid, url, count, length, mode, platform):
         with slot(job):
             job["state"] = "running"
             job["msg"] = "Fetching video info..."
-            with YoutubeDL({"quiet": True, "skip_download": True, "noplaylist": True, **cookie_opts()}) as ydl:
+            with YoutubeDL({**yt_base(), "skip_download": True}) as ydl:
                 info = ydl.extract_info(url, download=False)
             duration = info["duration"]
             length = min(length, int(duration), prof["max_len"])
@@ -488,8 +513,8 @@ input[type=text]:disabled,.ghost:disabled{opacity:.45;cursor:not-allowed}
 
   <div class="field"><span class="lab" id="l2">Video style</span>
     <div class="seg" id="mode" style="--n:2" role="radiogroup" aria-labelledby="l2"><i class="thumb"></i>
-      <button type="button" role="radio" aria-checked="true" data-v="blur" class="on">Blur background<small>full video in the center</small></button>
-      <button type="button" role="radio" aria-checked="false" data-v="crop">Center crop<small>sides get cropped</small></button>
+      <button type="button" role="radio" data-v="blur" >Blur background<small>full video in the center</small></button>
+      <button type="button" role="radio" aria-checked="true" data-v="crop" class="on">Center crop</button>
     </div></div>
 
   <div class="field"><label for="count">Number of shorts</label>
@@ -517,7 +542,7 @@ input[type=text]:disabled,.ghost:disabled{opacity:.45;cursor:not-allowed}
 const $=id=>document.getElementById(id);
 const P={youtube:{ar:"9/16",mv:21.9,max:180,size:"1080x1920"},reels:{ar:"9/16",mv:25,max:90,size:"1080x1920"},feed:{ar:"4/5",mv:11.1,max:60,size:"1080x1350"}};
 const RM=matchMedia("(prefers-reduced-motion:reduce)").matches;
-let plat="youtube",mode="blur",timer=null,runAr="9/16",cards=[],filled=0,curId=null;
+let plat="youtube",mode="crop",timer=null,runAr="9/16",cards=[],filled=0,curId=null;
 let CFG={allow_yt:true,worker_online:true,max_mb:200};
 function applyCfg(c){CFG=c;
   $("uphelp").textContent="(max "+c.max_mb+" MB)";
